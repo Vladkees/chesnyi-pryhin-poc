@@ -1,0 +1,490 @@
+/* Інтерфейс прототипу: лот → повна ціна → посередники → заявка (+ режим тестування). */
+(function () {
+  'use strict';
+
+  const { LOTS, COMPANIES, TASK } = Data;
+  const app = document.getElementById('app');
+  const taskbar = document.getElementById('taskbar');
+  const foot = document.querySelector('.foot');
+  const dialog = document.getElementById('dialog');
+  const tip = document.getElementById('tip');
+  const testMode = new URLSearchParams(location.search).has('test');
+  const ui = { sort: 'trust', lastCode: '', seen: new Set() };
+
+  const GROUPS = [
+    { key: 'lot', label: 'Ціна лота' },
+    { key: 'customs', label: 'Мито, акциз, ПДВ' },
+    { key: 'delivery', label: 'Аукціон і доставка' },
+    { key: 'repair', label: 'Ремонт' },
+    { key: 'services', label: 'Реєстрація й послуги' },
+  ];
+
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const nf = (n) => Math.round(n).toLocaleString('uk-UA');
+  const usd = (n) => `$${nf(n)}`;
+  const uah = (n) => `${nf(Math.round((n * Calc.RATES.usdUah) / 1000) * 1000)} ₴`;
+  const near100 = (n) => Math.round(n / 100) * 100;
+
+  const lotById = (id) => LOTS.find((l) => l.id === id);
+  const companyById = (id) => COMPANIES.find((c) => c.id === id);
+  const ratings = new Map(COMPANIES.map((c) => [c.id, Rating.trustScore(c)]));
+  const isRisky = (id) => ratings.get(id)?.status.key === 'risk';
+  const priceFor = (lot, company) => Calc.fullPrice(lot, company ? { commissionUsd: company.commissionUsd } : {});
+  const logOnce = (type, detail) => {
+    const key = `${type}:${detail}`;
+    if (!ui.seen.has(key)) Testing.log(type, detail);
+    ui.seen.add(key);
+  };
+
+  const pill = (status) => `<span class="pill ${status.key}"><span class="pill-icon" aria-hidden="true">${status.icon}</span>${status.label}</span>`;
+
+  /* ---------- Екрани ---------- */
+
+  function home() {
+    return `
+      <section class="hero">
+        <h1>Скільки авто з-за кордону коштує насправді — і кому віддати передоплату?</h1>
+        <p class="lead">Повна ціна «під ключ» і перевірка посередника за фактами, а не за відгуками. До того, як ви заплатите.</p>
+        <form class="search" data-form="search">
+          <label class="sr" for="q">VIN або посилання на лот</label>
+          <input id="q" name="q" placeholder="VIN або посилання на лот" autocomplete="off">
+          <button class="btn primary">Порахувати</button>
+        </form>
+        <p class="error" id="search-error" role="alert"></p>
+      </section>
+      <h2>Тестові лоти</h2>
+      <div class="lots">
+        ${LOTS.map((l) => `
+          <a class="card lot" href="#/lot/${l.id}">
+            <span class="muted small">${esc(l.source)}</span>
+            <strong>${esc(l.title)}, ${l.year}</strong>
+            <span class="small">${esc(l.fuelText)} · ${esc(l.mileage)}</span>
+            <span class="small muted">${esc(l.damage)}</span>
+            <span class="lot-price">${l.currency === 'EUR' ? `${nf(l.price)} €` : usd(l.price)} <span class="muted small">ціна лота</span></span>
+          </a>`).join('')}
+      </div>`;
+  }
+
+  function priceCard(lot) {
+    const price = priceFor(lot);
+    const range = Calc.priceRange(lot, 400);
+    const sums = GROUPS.map((g, i) => ({
+      ...g, slot: i + 1,
+      usd: price.items.filter((x) => x.group === g.key).reduce((s, x) => s + x.usd, 0),
+    }));
+    return `
+      <section class="card price">
+        <p class="muted small">Повна ціна «під ключ»</p>
+        <p class="total">${usd(price.totalUsd)} <span class="total-uah">≈ ${uah(price.totalUsd)}</span></p>
+        <p>Найімовірніше. Діапазон: <strong>${usd(near100(range.min))} – ${usd(near100(range.max))}</strong> (залежить від ремонту та доставки).</p>
+        <p class="gap">Ціна лота ${usd(price.lotUsd)}. Ще <strong>${usd(price.hiddenUsd)}</strong> (+${price.hiddenPct}%) на аукціоні не видно.</p>
+        <div class="bar" role="group" aria-label="З чого складається повна ціна">
+          ${sums.map((g) => `<span class="seg s${g.slot}" style="flex-grow:${g.usd}" tabindex="0" data-tip="${g.label}: ${usd(g.usd)} (${Math.round((g.usd / price.totalUsd) * 100)}%)" aria-label="${g.label}: ${usd(g.usd)}"></span>`).join('')}
+        </div>
+        <ul class="legend">
+          ${sums.map((g) => `<li><span class="key s${g.slot}" aria-hidden="true"></span><span>${g.label}</span><strong>${usd(g.usd)}</strong></li>`).join('')}
+        </ul>
+        <details>
+          <summary>Як порахували</summary>
+          <table class="items">
+            <tbody>
+              ${price.items.map((i) => `<tr><td>${esc(i.label)}${i.note ? `<span class="muted small">${esc(i.note)}</span>` : ''}</td><td class="num">${usd(i.usd)}</td></tr>`).join('')}
+              <tr class="sum"><td>Разом</td><td class="num">${usd(price.totalUsd)}</td></tr>
+            </tbody>
+          </table>
+          <p class="muted small">Ставки ${Calc.RATES.year} року. Митна вартість (оцінка): ${nf(price.customsValueEur)} € — лот, збір аукціону та доставка до кордону. Тестовий курс: $1 = ${Calc.RATES.usdUah} ₴, €1 = ${Calc.RATES.eurUah} ₴. Комісія посередника: $400 (типова), у списку нижче — своя в кожного.</p>
+        </details>
+      </section>`;
+  }
+
+  const SORTS = {
+    trust: { label: 'За довірою', fn: (a, b) => ratings.get(b.id).score - ratings.get(a.id).score },
+    fee: { label: 'Дешевша комісія', fn: (a, b) => a.commissionUsd - b.commissionUsd },
+    reviews: { label: 'За відгуками', fn: (a, b) => b.reviews.stars - a.reviews.stars },
+  };
+
+  function companyCard(c, lot) {
+    const r = ratings.get(c.id);
+    return `
+      <article class="card company ${r.status.key}">
+        <div class="company-head">
+          <div>
+            <h3>${esc(c.name)} <span class="muted small">${esc(c.city)}</span></h3>
+            ${pill(r.status)} ${c.badge ? '<span class="badge">Пройшов перевірку</span>' : ''}
+          </div>
+          <div class="score" aria-label="Рейтинг довіри ${r.score} зі 100"><strong>${r.score}</strong><span class="muted small">/100</span></div>
+        </div>
+        <p class="facts">
+          <span><strong>${c.confirmedDeals}</strong> угод підтверджено за VIN</span>
+          <span>${c.medianOverrunPct == null ? 'точність ціни невідома' : `факт дорожчий за обіцяне на <strong>${c.medianOverrunPct}%</strong>`}</span>
+          <span>відкритих скарг: <strong>${c.complaints.open}</strong></span>
+          <span>працює ${r.ageText}</span>
+        </p>
+        ${r.flags.length ? `<p class="flag">⚠ ${esc(r.flags[0])}</p>` : ''}
+        <p class="small">Комісія ${usd(c.commissionUsd)} · під ключ з ними ≈ <strong>${usd(priceFor(lot, c).totalUsd)}</strong> · <span class="muted">★ ${c.reviews.stars.toFixed(1)} (${c.reviews.count} відгуків)</span></p>
+        <div class="actions">
+          <a class="btn" href="#/lot/${lot.id}/c/${c.id}">Усі факти</a>
+          <button class="btn primary" data-action="request" data-company="${c.id}" data-lot="${lot.id}">Залишити заявку</button>
+        </div>
+      </article>`;
+  }
+
+  function lotView(lot) {
+    return `
+      <a class="back" href="#/">← Інший лот</a>
+      <h1>${esc(lot.title)}, ${lot.year}</h1>
+      <p class="muted">${esc(lot.source)} · ${esc(lot.location)} · ${esc(lot.fuelText)} · ${esc(lot.mileage)} · VIN ${lot.vin} · ${esc(lot.damage)}</p>
+      ${priceCard(lot)}
+      <section>
+        <h2>Кому довірити пригін</h2>
+        <p class="muted">Рейтинг будується на фактах. Відгуки й оплата на нього не впливають: місце у списку не купити.</p>
+        <div class="sorts" role="group" aria-label="Сортування">
+          ${Object.entries(SORTS).map(([k, s]) => `<button class="chip" data-action="sort" data-sort="${k}" aria-pressed="${ui.sort === k}">${s.label}</button>`).join('')}
+        </div>
+        ${[...COMPANIES].sort(SORTS[ui.sort].fn).map((c) => companyCard(c, lot)).join('')}
+      </section>`;
+  }
+
+  function companyView(lot, c) {
+    const r = ratings.get(c.id);
+    const fair = priceFor(lot).totalUsd - priceFor(lot, c).totalUsd;
+    return `
+      <a class="back" href="#/lot/${lot.id}">← Усі посередники</a>
+      <div class="company-head">
+        <div><h1>${esc(c.name)}</h1>${pill(r.status)} ${c.badge ? '<span class="badge">Пройшов перевірку</span>' : ''}</div>
+        <div class="score big"><strong>${r.score}</strong><span class="muted">/100</span></div>
+      </div>
+      ${r.flags.length ? `<section class="card alert"><h2>Ознаки ризику</h2><ul>${r.flags.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></section>` : ''}
+      ${c.claim ? `<section class="card"><h2>Обіцянка проти розрахунку</h2><p>«${esc(c.claim)}»</p><p>Аукціон, доставка й митні платежі однакові для всіх посередників. З їхньою комісією авто дешевше лише на <strong>${usd(fair)}</strong> від типового розрахунку — це не 25%.</p></section>` : ''}
+      <section class="card">
+        <h2>Чому такий рейтинг</h2>
+        ${r.parts.map((p) => `
+          <div class="part">
+            <span>${p.label}<span class="muted small">${esc(p.fact)}</span></span>
+            <span class="meter" aria-hidden="true"><span style="width:${(p.points / p.max) * 100}%"></span></span>
+            <span class="num">${p.points} з ${p.max}</span>
+          </div>`).join('')}
+        <p class="muted small">Відгуки (★ ${c.reviews.stars.toFixed(1)}, ${c.reviews.count}) не враховуються: їх легко накрутити. Платний знак перевірки балів не додає.</p>
+      </section>
+      <section class="card">
+        <h2>Реєстри та умови <span class="muted small">(тестові дані)</span></h2>
+        <dl>
+          <dt>Код компанії</dt><dd>${c.code}</dd>
+          <dt>Зареєстрована</dt><dd>${c.registered}</dd>
+          <dt>Передоплата</dt><dd>${esc(c.prepaymentText)}</dd>
+          <dt>Середній строк доставки</dt><dd>${c.deliveryDays ? `${c.deliveryDays} днів` : 'немає даних'}</dd>
+          <dt>Судові справи</dt><dd>${c.courtCases ? esc(c.courtNote) : 'не знайдено'}</dd>
+        </dl>
+      </section>
+      <section class="card">
+        <h2>Угоди, підтверджені за VIN: ${c.confirmedDeals}</h2>
+        ${c.deals.length ? `<div class="scroll"><table>
+          <thead><tr><th>Авто, VIN</th><th class="num">Обіцяли</th><th class="num">Вийшло</th><th class="num">Днів</th></tr></thead>
+          <tbody>${c.deals.map((d) => `<tr><td>${esc(d.car)}<br><span class="muted small">${d.vin}</span></td><td class="num">${usd(d.promised)}</td><td class="num">${usd(d.actual)}</td><td class="num">${d.days}</td></tr>`).join('')}</tbody>
+        </table></div>` : '<p>Жодної. Немає жодного доказу, що ця компанія привезла хоч одне авто.</p>'}
+      </section>
+      <section class="card">
+        <h2>Скарги: відкритих ${c.complaints.open}, вирішених ${c.complaints.resolved}</h2>
+        ${c.complaintsList.length ? `<ul>${c.complaintsList.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>Скарг немає.</p>'}
+      </section>
+      <div class="actions sticky">
+        <a class="btn" href="#/lot/${lot.id}">Назад</a>
+        <button class="btn primary" data-action="request" data-company="${c.id}" data-lot="${lot.id}">Залишити заявку · під ключ ≈ ${usd(priceFor(lot, c).totalUsd)}</button>
+      </div>`;
+  }
+
+  function requestDialog(lot, c) {
+    const risky = isRisky(c.id);
+    dialog.innerHTML = `
+      <form method="dialog" data-form="request" data-company="${c.id}" data-lot="${lot.id}">
+        <h2>Заявка: ${esc(c.name)}</h2>
+        ${risky ? `<div class="alert card"><strong>⚠ У цієї компанії є ознаки ризику.</strong><label class="check"><input type="checkbox" name="risk" required> Я розумію ризики й хочу залишити заявку</label></div>` : ''}
+        <p>Посередник отримає лот <strong>${esc(lot.title)}, ${lot.year}</strong> і розрахунок ≈ <strong>${usd(priceFor(lot, c).totalUsd)}</strong>.</p>
+        <label>Ваш бюджет, $<input name="budget" type="number" min="1000" step="500" value="20000" required></label>
+        <label>Контакт<input name="contact" value="Тестовий покупець, +380 00 000 00 00" readonly></label>
+        <p class="muted small">Це демо: нічого нікуди не надсилається.</p>
+        <div class="actions">
+          <button class="btn" type="button" data-action="close">Скасувати</button>
+          <button class="btn primary">Надіслати заявку</button>
+        </div>
+      </form>`;
+    dialog.showModal();
+  }
+
+  function sentView(lot, c) {
+    return `
+      <section class="card center">
+        <p class="ok-mark" aria-hidden="true">✓</p>
+        <h1>Заявку надіслано (демо)</h1>
+        <p><strong>${esc(c.name)}</strong> отримав би ваш лот (${esc(lot.title)}), бюджет і контакт.</p>
+        <p class="muted">Після покупки ви підтверджуєте угоду за VIN: фактична ціна порівнюється з розрахунком і оновлює рейтинг посередника.</p>
+        <a class="btn primary" href="#/">Порахувати інший лот</a>
+      </section>`;
+  }
+
+  /* ---------- Режим тестування ---------- */
+
+  function introView() {
+    return `
+      <section class="card">
+        <h1>Тест прототипу (3–5 хвилин)</h1>
+        <p>Ми перевіряємо сервіс, а не вас: неправильних дій не буває. Підказок не буде. Якщо можете, думайте вголос.</p>
+        <form data-form="intro">
+          <label>Ім’я або псевдонім<input name="label" required maxlength="40" placeholder="Наприклад, Учасник 1"></label>
+          <label>Що вам ближче
+            <select name="profile">
+              <option>Планую купити авто з-за кордону</option>
+              <option>Уже купував(-ла) авто з-за кордону</option>
+              <option>Колись думав(-ла) про це</option>
+              <option>Військовий / волонтер, шукаю авто</option>
+            </select>
+          </label>
+          <h2>Ваше завдання</h2>
+          <p class="task">${esc(TASK.text)}</p>
+          <button class="btn primary">Почати</button>
+        </form>
+        <p class="muted small">Відповіді зберігаються лише у вашому браузері. Справжні контактні дані не потрібні.</p>
+      </section>`;
+  }
+
+  function surveyView() {
+    return `
+      <section class="card">
+        <h1>Кілька запитань</h1>
+        <form data-form="survey">
+          <label>Скільки приблизно коштуватиме це авто «під ключ», у доларах?<input name="price" type="number" min="0" required inputmode="numeric"></label>
+          <label>Чому ви зробили саме такий вибір посередника?<textarea name="why" rows="3" required></textarea></label>
+          <fieldset><legend>Чи зробили б так само зі справжніми грошима?</legend>
+            ${['Так', 'Можливо', 'Ні'].map((v) => `<label class="check"><input type="radio" name="real" value="${v}" required> ${v}</label>`).join('')}
+          </fieldset>
+          <label>Що було незрозуміло або заважало?<textarea name="hard" rows="3"></textarea></label>
+          <button class="btn primary">Завершити тест</button>
+        </form>
+      </section>`;
+  }
+
+  function thanksView() {
+    return `
+      <section class="card center">
+        <h1>Дякуємо!</h1>
+        <p>Якщо тест був на вашому телефоні, скопіюйте код і надішліть тому, хто вас запросив.</p>
+        <textarea id="code" rows="5" readonly>${esc(ui.lastCode)}</textarea>
+        <div class="actions center">
+          <button class="btn primary" data-action="copy" data-target="code">Скопіювати код</button>
+          <a class="btn" href="?test">Наступний учасник</a>
+        </div>
+      </section>`;
+  }
+
+  function resultsData() {
+    const lot = lotById(TASK.lotId);
+    return Testing.sessions().map((s) => {
+      const expected = priceFor(lot, companyById(s.choice)).totalUsd;
+      return { s, expected, ...Testing.evaluate(s, expected, isRisky) };
+    });
+  }
+
+  const choiceName = (id) => companyById(id)?.name || 'не залишив заявку';
+  const duration = (sec) => (sec == null ? '—' : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`);
+  const mark = (ok) => (ok ? '✓' : '✕');
+
+  const HEAD = ['Учасник', 'Профіль', 'Час', 'Вибір', 'Назвав ціну, $', 'Не ризиковий', 'Ціна вірна', 'Заявка', 'Зі справжніми грошима', 'Чому', 'Труднощі', 'Відкривав профілі'];
+  const row = (r) => [
+    r.s.label, r.s.profile, duration(r.s.seconds), choiceName(r.s.choice), r.s.answers.price,
+    mark(r.notRisky), mark(r.priceOk), mark(r.sentSafe), r.s.answers.real, r.s.answers.why, r.s.answers.hard || '—',
+    [...new Set(r.s.events.filter((e) => e.type === 'company_open').map((e) => choiceName(e.detail)))].join(', ') || '—',
+  ];
+
+  function resultsView() {
+    const results = resultsData();
+    const sum = Testing.summarize(results);
+    const verdict = !sum.enough ? 'Замало учасників: потрібно щонайменше 3.' : sum.success ? 'Гіпотезу підтверджено.' : 'Гіпотезу не підтверджено.';
+    return `
+      <a class="back" href="#/">← До сервісу</a>
+      <h1>Результати тестування</h1>
+      <p><strong>Учасників: ${results.length}.</strong> ${verdict}</p>
+      <div class="tiles">
+        ${sum.rows.map((c) => `
+          <div class="card tile">
+            <p class="muted small">${c.label}</p>
+            <p class="total">${c.passed} з ${c.total}</p>
+            <p class="small">Поріг ${c.needText}: ${sum.enough ? `<strong>${c.ok ? '✓ досягнуто' : '✕ не досягнуто'}</strong>` : 'ще рано судити'}</p>
+          </div>`).join('')}
+      </div>
+      ${results.length ? `<div class="card scroll"><table>
+        <thead><tr>${HEAD.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
+        <tbody>${results.map((r) => `<tr>${row(r).map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table></div>
+      <div class="actions">
+        <button class="btn primary" data-action="copy-table">Скопіювати таблицю</button>
+        <button class="btn" data-action="csv">Завантажити CSV</button>
+        <button class="btn danger" data-action="clear">Видалити всі</button>
+      </div>` : '<p class="muted">Поки немає жодного пройденого тесту.</p>'}
+      <section class="card">
+        <h2>Додати результат з іншого телефону</h2>
+        <form data-form="import">
+          <label>Вставте коди учасників (кожен з нового рядка)<textarea name="codes" rows="3" required></textarea></label>
+          <button class="btn">Додати</button>
+        </form>
+      </section>`;
+  }
+
+  /* ---------- Маршрути ---------- */
+
+  function route() {
+    const path = location.hash.replace(/^#\/?/, '').split('/');
+    const lot = lotById(path[1]);
+    const company = companyById(path[3]);
+    if (path[0] === 'results') return resultsView();
+    if (testMode) {
+      const session = Testing.current();
+      if (path[0] === 'thanks' && ui.lastCode) return thanksView();
+      if (!session) return introView();
+      if (session.choice !== undefined) return surveyView();
+    }
+    if (path[0] === 'lot' && lot && path[2] === 'c' && company) {
+      logOnce('company_open', company.id);
+      return companyView(lot, company);
+    }
+    if (path[0] === 'lot' && lot) {
+      logOnce('lot_open', lot.id);
+      return lotView(lot);
+    }
+    if (path[0] === 'sent' && lot && companyById(path[2])) return sentView(lot, companyById(path[2]));
+    return home();
+  }
+
+  function renderChrome() {
+    const session = testMode && Testing.current();
+    taskbar.innerHTML = session && session.choice === undefined ? `
+      <div class="wrap taskbar">
+        <details><summary>🎯 Ваше завдання</summary><p>${esc(TASK.text)}</p></details>
+        <button class="btn small" data-action="give-up">Не залишатиму заявку</button>
+      </div>` : '';
+    foot.innerHTML = `
+      <p>Навчальний прототип (Proof of Concept). Усі лоти, компанії, угоди, скарги та справи вигадані. Розрахунок орієнтовний.</p>
+      ${testMode ? '' : '<p><a href="?test">Режим тестування</a> · <a href="#/results">Результати тестів</a></p>'}`;
+  }
+
+  function render(keepScroll) {
+    const y = window.scrollY;
+    tip.hidden = true;
+    app.innerHTML = route();
+    renderChrome();
+    window.scrollTo(0, keepScroll ? y : 0);
+  }
+
+  const go = (hash) => {
+    if (location.hash === hash) render();
+    else location.hash = hash;
+  };
+
+  /* ---------- Події ---------- */
+
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      return ok;
+    }
+  }
+  const tableText = (sep, quote) => [HEAD, ...resultsData().map(row)]
+    .map((cells) => cells.map((c) => quote(String(c ?? ''))).join(sep)).join('\n');
+
+  document.addEventListener('click', async (event) => {
+    const el = event.target.closest('[data-action]');
+    if (!el) return;
+    const { action } = el.dataset;
+    if (action === 'sort') {
+      ui.sort = el.dataset.sort;
+      Testing.log('sort', ui.sort);
+      render(true);
+    } else if (action === 'request') {
+      Testing.log('request_open', el.dataset.company);
+      requestDialog(lotById(el.dataset.lot), companyById(el.dataset.company));
+    } else if (action === 'close') {
+      dialog.close();
+    } else if (action === 'give-up') {
+      Testing.choose(null);
+      render();
+    } else if (action === 'copy') {
+      const ok = await copy(document.getElementById(el.dataset.target).value);
+      el.textContent = ok ? 'Скопійовано ✓' : 'Виділіть код вручну';
+    } else if (action === 'copy-table') {
+      const ok = await copy(tableText('\t', (c) => c.replace(/\s+/g, ' ')));
+      el.textContent = ok ? 'Скопійовано ✓' : 'Не вдалося скопіювати';
+    } else if (action === 'csv') {
+      const csv = '\uFEFF' + tableText(';', (c) => `"${c.replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      link.download = 'chesnyi-pryhin-test-results.csv';
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } else if (action === 'clear' && window.confirm('Видалити всі результати з цього браузера?')) {
+      Testing.clear();
+      render();
+    }
+  });
+
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    const kind = form.dataset.form;
+    if (!kind) return;
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    if (kind === 'search') {
+      const q = data.q.trim().toLowerCase();
+      const lot = LOTS.find((l) => q === l.vin.toLowerCase() || q === l.link.toLowerCase());
+      if (lot) go(`#/lot/${lot.id}`);
+      else document.getElementById('search-error').textContent = 'У демо є лише тестові лоти — оберіть один нижче.';
+    } else if (kind === 'request') {
+      dialog.close();
+      if (testMode) {
+        Testing.choose(form.dataset.company);
+        go('#/survey');
+      } else {
+        go(`#/sent/${form.dataset.lot}/${form.dataset.company}`);
+      }
+    } else if (kind === 'intro') {
+      ui.seen.clear();
+      ui.sort = 'trust';
+      Testing.start(data.label.trim(), data.profile);
+      go('#/');
+    } else if (kind === 'survey') {
+      const session = Testing.finish(data);
+      ui.lastCode = Testing.code(session);
+      go('#/thanks');
+    } else if (kind === 'import') {
+      const added = Testing.importCodes(data.codes);
+      render();
+      window.alert(added ? `Додано результатів: ${added}` : 'Не знайшов жодного коду (починається з CP1:).');
+    }
+  });
+
+  // Підказка для сегментів діаграми: наведення мишею, дотик або фокус із клавіатури.
+  const showTip = (event) => {
+    const el = event.target.closest?.('[data-tip]');
+    if (!el) {
+      tip.hidden = true;
+      return;
+    }
+    tip.textContent = el.dataset.tip;
+    tip.hidden = false;
+    const box = el.getBoundingClientRect();
+    const half = tip.offsetWidth / 2;
+    const x = Math.min(Math.max(box.left + box.width / 2, half + 8), window.innerWidth - half - 8);
+    tip.style.left = `${x}px`;
+    tip.style.top = `${box.top + window.scrollY - 8}px`;
+  };
+  document.addEventListener('pointerover', showTip);
+  document.addEventListener('focusin', showTip);
+  window.addEventListener('hashchange', () => render());
+  render();
+})();
