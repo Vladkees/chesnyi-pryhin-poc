@@ -72,3 +72,12 @@
   .found-main { flex-basis: 100%; }
   .found-score { margin-right: auto; }
 }
+
+/* Економія проти ризику (профіль ризикової компанії) */
+.tradeoff { border-left: 4px solid var(--critical); }
+.tradeoff-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 8px; }
+.tradeoff-grid > div { display: flex; flex-direction: column; gap: 4px; }
+.tradeoff .t-label { font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.tradeoff-grid strong { font-size: 1.6rem; line-height: 1.15; color: var(--ink); }
+.tradeoff .t-risk strong { color: var(--critical); }
+@media (max-width: 520px) { .tradeoff-grid { grid-template-columns: 1fr; } }

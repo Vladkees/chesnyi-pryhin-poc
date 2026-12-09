@@ -159,12 +159,23 @@
   function companyView(lot, c) {
     const r = ratings.get(c.id);
     const fair = priceFor(lot).totalUsd - priceFor(lot, c).totalUsd;
+    const best = [...COMPANIES].sort((a, b) => ratings.get(b.id).score - ratings.get(a.id).score)[0];
+    const savings = priceFor(lot, best).totalUsd - priceFor(lot, c).totalUsd;
+    const tradeoff = isRisky(c.id) && best.id !== c.id && savings > 0 ? `
+      <section class="card tradeoff">
+        <h2>Економія проти ризику</h2>
+        <div class="tradeoff-grid">
+          <div><span class="t-label">Заощадите</span><strong>${usd(savings)}</strong><span class="muted small">проти «${esc(best.name)}», рейтинг ${ratings.get(best.id).score}/100</span></div>
+          <div class="t-risk"><span class="t-label">Ризикуєте</span><strong>усією передоплатою</strong><span class="muted small">${esc(c.prepaymentText)}</span></div>
+        </div>
+      </section>` : '';
     return `
       <a class="back" href="#/lot/${lot.id}">← Усі посередники</a>
       <div class="company-head">
         <div><h1>${esc(c.name)}</h1>${pill(r.status)} ${c.badge ? '<span class="badge">Пройшов перевірку</span>' : ''}</div>
         <div class="score big"><strong>${r.score}</strong><span class="muted">/100</span></div>
       </div>
+      ${tradeoff}
       ${r.flags.length ? `<section class="card alert"><h2>Ознаки ризику</h2><ul>${r.flags.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></section>` : ''}
       ${c.claim ? `<section class="card"><h2>Обіцянка проти розрахунку</h2><p>«${esc(c.claim)}»</p><p>Аукціон, доставка й митні платежі однакові для всіх посередників. З їхньою комісією авто дешевше лише на <strong>${usd(fair)}</strong> від типового розрахунку — це не 25%.</p></section>` : ''}
       ${scoreBreakdown(c, r)}
@@ -239,6 +250,7 @@
   function compareView(lot) {
     const list = [...COMPANIES].sort((a, b) => ratings.get(b.id).score - ratings.get(a.id).score);
     const total = new Map(list.map((c) => [c.id, priceFor(lot, c).totalUsd]));
+    const cheapest = Math.min(...total.values());
     // Найкраще значення шукаємо лише серед компаній без ознак ризику: «найдешевший» шахрай не ідеал.
     const pool = list.filter((c) => !isRisky(c.id));
     const bestOf = (value, dir) => {
@@ -260,6 +272,8 @@
       { label: 'Передоплата', value: () => null, bad: (c) => c.prepayment === 'card-100', cell: (c) => esc(c.prepaymentText) },
       { label: 'Комісія', value: (c) => c.commissionUsd, dir: 'min', cell: (c) => usd(c.commissionUsd) },
       { label: 'Під ключ ≈', value: (c) => total.get(c.id), dir: 'min', cell: (c) => `<strong>${usd(total.get(c.id))}</strong>` },
+      { label: 'Різниця з найдешевшим', value: () => null,
+        cell: (c) => (total.get(c.id) === cheapest ? '<span class="muted">найдешевший</span>' : `+${usd(total.get(c.id) - cheapest)}`) },
       { label: '★ Відгуки', hint: 'не впливають на рейтинг', value: () => null, cell: (c) => `${c.reviews.stars.toFixed(1)} <span class="muted small">(${c.reviews.count})</span>`, soft: true },
     ];
     const cls = (c, extra = '') => ['cmp-cell', isRisky(c.id) ? 'cmp-risk' : '', extra].filter(Boolean).join(' ');
