@@ -35,7 +35,7 @@
 .cmp th:last-child, .cmp td:last-child { border-right: 0; }
 .cmp tfoot td, .cmp tfoot th { border-bottom: 0; }
 .cmp .cmp-row { position: sticky; left: 0; z-index: 1; min-width: 96px; max-width: 104px; font-weight: 600; background: var(--surface); box-shadow: 1px 0 0 var(--line); }
-.cmp th.cmp-row { text-transform: none; letter-spacing: 0; font-size: .85rem; color: var(--ink); overflow-wrap: anywhere; }
+.cmp th.cmp-row { text-transform: none; letter-spacing: 0; font-size: .85rem; color: var(--ink); min-width: 112px; max-width: 120px; padding-inline: 10px; }
 .cmp .cmp-row .muted { display: block; font-weight: 400; }
 .cmp .cmp-cell { min-width: 128px; }
 .cmp tfoot .btn { width: 100%; text-align: center; }
