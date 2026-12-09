@@ -74,9 +74,9 @@
     }));
     return `
       <section class="card price">
-        <p class="muted small">Повна ціна «під ключ»</p>
+        <p class="label">Повна ціна «під ключ»</p>
         <p class="total">${usd(price.totalUsd)} <span class="total-uah">≈ ${uah(price.totalUsd)}</span></p>
-        <p>Найімовірніше. Діапазон: <strong>${usd(near100(range.min))} – ${usd(near100(range.max))}</strong> (залежить від ремонту та доставки).</p>
+        <p class="range">Найімовірніше. Діапазон: <strong>${usd(near100(range.min))} – ${usd(near100(range.max))}</strong> (залежить від ремонту та доставки).</p>
         <p class="gap">Ціна лота ${usd(price.lotUsd)}. Ще <strong>${usd(price.hiddenUsd)}</strong> (+${price.hiddenPct}%) на аукціоні не видно.</p>
         <div class="bar" role="group" aria-label="З чого складається повна ціна">
           ${sums.map((g) => `<span class="seg s${g.slot}" style="flex-grow:${g.usd}" tabindex="0" data-tip="${g.label}: ${usd(g.usd)} (${Math.round((g.usd / price.totalUsd) * 100)}%)" aria-label="${g.label}: ${usd(g.usd)}"></span>`).join('')}
@@ -114,12 +114,12 @@
           </div>
           <div class="score" aria-label="Рейтинг довіри ${r.score} зі 100"><strong>${r.score}</strong><span class="muted small">/100</span></div>
         </div>
-        <p class="facts">
-          <span><strong>${c.confirmedDeals}</strong> угод підтверджено за VIN</span>
-          <span>${c.medianOverrunPct == null ? 'точність ціни невідома' : `факт дорожчий за обіцяне на <strong>${c.medianOverrunPct}%</strong>`}</span>
-          <span>відкритих скарг: <strong>${c.complaints.open}</strong></span>
-          <span>працює ${r.ageText}</span>
-        </p>
+        <ul class="facts">
+          ${fact(dealsTone(c), `<strong>${c.confirmedDeals}</strong> угод підтверджено за VIN`)}
+          ${fact(overrunTone(c), c.medianOverrunPct == null ? 'точність ціни невідома' : `факт дорожчий за обіцяне на <strong>${c.medianOverrunPct}%</strong>`)}
+          ${fact(complaintsTone(c), `відкритих скарг: <strong>${c.complaints.open}</strong>`)}
+          ${fact(ageTone(c), `працює ${r.ageText}`)}
+        </ul>
         ${r.flags.length ? `<p class="flag">⚠ ${esc(r.flags[0])}</p>` : ''}
         <p class="small">Комісія ${usd(c.commissionUsd)} · під ключ з ними ≈ <strong>${usd(priceFor(lot, c).totalUsd)}</strong> · <span class="muted">★ ${c.reviews.stars.toFixed(1)} (${c.reviews.count} відгуків)</span></p>
         <div class="actions">
@@ -354,7 +354,45 @@
     return home();
   }
 
+  /* ---------- Допоміжне для вигляду: тон фактів і кроки ---------- */
+
+  const TONES = { good: ['✓', 'добре'], bad: ['✕', 'погано'], mid: ['!', 'із застереженням'] };
+  const fact = (tone, html) => `<li class="fact ${tone}"><span class="fact-icon" aria-hidden="true">${TONES[tone][0]}</span><span class="sr">${TONES[tone][1]}: </span><span>${html}</span></li>`;
+  const dealsTone = (c) => (c.confirmedDeals === 0 ? 'bad' : c.confirmedDeals < 10 ? 'mid' : 'good');
+  const overrunTone = (c) => (c.medianOverrunPct == null ? 'mid' : c.medianOverrunPct <= 8 ? 'good' : c.medianOverrunPct <= 15 ? 'mid' : 'bad');
+  const complaintsTone = (c) => (c.complaints.open === 0 ? 'good' : c.complaints.open === 1 ? 'mid' : 'bad');
+  const ageTone = (c) => (c.ageMonths < 6 ? 'bad' : c.ageMonths < 24 ? 'mid' : 'good');
+
+  const stepsEl = document.getElementById('steps');
+  const STEP_LABELS = ['Лот', 'Повна ціна', 'Посередник', 'Заявка'];
+
+  function renderSteps() {
+    if (!stepsEl) return;
+    const path = location.hash.replace(/^#\/?/, '').split('/');
+    const lot = lotById(path[1]);
+    const session = testMode && Testing.current();
+    const hidden = path[0] === 'results'
+      || (testMode && (!session || session.choice !== undefined || path[0] === 'thanks'));
+    let current = 1;
+    if (path[0] === 'lot' && lot) current = path[2] === 'c' || path[2] === 'compare' ? 3 : 2;
+    else if (path[0] === 'sent' && lot && companyById(path[2])) current = 4;
+    const hrefs = {
+      1: '#/',
+      2: lot ? `#/lot/${lot.id}` : '',
+      3: current === 4 ? `#/lot/${lot.id}/c/${path[2]}` : '',
+    };
+    stepsEl.hidden = hidden;
+    stepsEl.innerHTML = hidden ? '' : `<ol class="steps" aria-label="Кроки">${STEP_LABELS.map((label, i) => {
+      const n = i + 1;
+      const state = n < current ? 'done' : n === current ? 'now' : 'todo';
+      const href = state === 'done' ? hrefs[n] : '';
+      const inner = `<span class="step-n" aria-hidden="true">${state === 'done' ? '✓' : n}</span><span class="step-t">${label}</span>`;
+      return `<li class="step ${state}"${state === 'now' ? ' aria-current="step"' : ''}>${href ? `<a href="${href}">${inner}</a>` : inner}</li>`;
+    }).join('')}</ol>`;
+  }
+
   function renderChrome() {
+    renderSteps();
     const session = testMode && Testing.current();
     taskbar.innerHTML = session && session.choice === undefined ? `
       <div class="wrap taskbar">
