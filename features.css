@@ -81,3 +81,6 @@
 .tradeoff-grid strong { font-size: 1.6rem; line-height: 1.15; color: var(--ink); }
 .tradeoff .t-risk strong { color: var(--critical); }
 @media (max-width: 520px) { .tradeoff-grid { grid-template-columns: 1fr; } }
+
+.promise { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--critical) 8%, var(--surface)); }
+.promise strong { color: var(--critical); }

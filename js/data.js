@@ -59,7 +59,7 @@
       confirmedDeals: 148, medianOverrunPct: 4, deliveryDays: 64,
       complaints: { open: 0, resolved: 3 }, courtCases: 0,
       prepayment: 'contract', prepaymentText: 'Поетапно за договором на рахунок компанії',
-      commissionUsd: 500, badge: true,
+      commissionUsd: 1100, badge: true,
       reviews: { stars: 4.6, count: 96 },
       deals: [
         { car: 'VW Tiguan 2019', vin: '…0000101', promised: 19600, actual: 20300, days: 61 },
@@ -74,7 +74,7 @@
       confirmedDeals: 41, medianOverrunPct: 6, deliveryDays: 71,
       complaints: { open: 0, resolved: 1 }, courtCases: 0,
       prepayment: 'contract', prepaymentText: '30% за договором на рахунок ФОП',
-      commissionUsd: 400, badge: true,
+      commissionUsd: 900, badge: true,
       reviews: { stars: 4.7, count: 38 },
       deals: [
         { car: 'Mazda CX-5 2020', vin: '…0000201', promised: 18200, actual: 19400, days: 74 },
@@ -89,7 +89,7 @@
       complaints: { open: 4, resolved: 5 }, courtCases: 1,
       courtNote: 'Позов покупця щодо строків доставки',
       prepayment: 'contract', prepaymentText: '50% за договором на рахунок компанії',
-      commissionUsd: 350, badge: false,
+      commissionUsd: 700, badge: false,
       reviews: { stars: 4.4, count: 210 },
       deals: [
         { car: 'BMW X3 2019', vin: '…0000301', promised: 21000, actual: 25600, days: 112 },
@@ -103,7 +103,7 @@
       confirmedDeals: 6, medianOverrunPct: 9, deliveryDays: 69,
       complaints: { open: 0, resolved: 0 }, courtCases: 0,
       prepayment: 'contract', prepaymentText: '30% за договором на рахунок ФОП',
-      commissionUsd: 300, badge: false,
+      commissionUsd: 500, badge: false,
       reviews: { stars: 4.8, count: 12 },
       deals: [{ car: 'Hyundai Tucson 2019', vin: '…0000401', promised: 14700, actual: 16000, days: 69 }],
       complaintsList: [],
@@ -115,9 +115,10 @@
       complaints: { open: 5, resolved: 0 }, courtCases: 1,
       courtNote: 'Позов про неповернення передоплати',
       prepayment: 'card-100', prepaymentText: '100% наперед на картку фізособи',
-      commissionUsd: 150, badge: false,
+      commissionUsd: 100, badge: false,
       reviews: { stars: 5.0, count: 312, burstDays: 12 },
       claim: 'Пригін на 25% дешевше за ринок, авто за 30 днів!',
+      claimDiscountPct: 25, // обіцяна знижка від типової ціни під ключ
       deals: [],
       complaintsList: ['Передоплату отримали, на зв’язок не виходять', 'Лот, за який заплачено, купив хтось інший'],
     },

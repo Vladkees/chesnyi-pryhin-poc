@@ -30,6 +30,9 @@
   const ratings = new Map(COMPANIES.map((c) => [c.id, Rating.trustScore(c)]));
   const isRisky = (id) => ratings.get(id)?.status.key === 'risk';
   const priceFor = (lot, company) => Calc.fullPrice(lot, company ? { commissionUsd: company.commissionUsd } : {});
+  // Обіцяна ціна «під ключ»: типовий розрахунок мінус обіцяна знижка, округлено вниз до $100 — так її подають у рекламі.
+  const promisedFor = (lot, c) => (c.claimDiscountPct
+    ? Math.floor((priceFor(lot).totalUsd * (1 - c.claimDiscountPct / 100)) / 100) * 100 : null);
   const logOnce = (type, detail) => {
     const key = `${type}:${detail}`;
     if (!ui.seen.has(key)) Testing.log(type, detail);
@@ -132,6 +135,7 @@
         </ul>
         ${r.flags.length ? `<p class="flag">⚠ ${esc(r.flags[0])}</p>` : ''}
         <p class="small">Комісія ${usd(c.commissionUsd)} · під ключ з ними ≈ <strong>${usd(priceFor(lot, c).totalUsd)}</strong> · <span class="muted">★ ${c.reviews.stars.toFixed(1)} (${c.reviews.count} відгуків)</span></p>
+        ${promisedFor(lot, c) ? `<p class="small promise">Обіцяють: під ключ від <strong>${usd(promisedFor(lot, c))}</strong> (−${c.claimDiscountPct}%). За розрахунком з їхньою комісією — ≈ ${usd(priceFor(lot, c).totalUsd)}.</p>` : ''}
         <div class="actions">
           <a class="btn" href="#/lot/${lot.id}/c/${c.id}">Усі факти</a>
           <button class="btn primary" data-action="request" data-company="${c.id}" data-lot="${lot.id}">Залишити заявку</button>
@@ -177,7 +181,7 @@
       </div>
       ${tradeoff}
       ${r.flags.length ? `<section class="card alert"><h2>Ознаки ризику</h2><ul>${r.flags.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></section>` : ''}
-      ${c.claim ? `<section class="card"><h2>Обіцянка проти розрахунку</h2><p>«${esc(c.claim)}»</p><p>Аукціон, доставка й митні платежі однакові для всіх посередників. З їхньою комісією авто дешевше лише на <strong>${usd(fair)}</strong> від типового розрахунку — це не 25%.</p></section>` : ''}
+      ${c.claim ? `<section class="card"><h2>Обіцянка проти розрахунку</h2><p>«${esc(c.claim)}»${promisedFor(lot, c) ? ` — тобто під ключ від <strong>${usd(promisedFor(lot, c))}</strong>.` : ''}</p><p>Аукціон, доставка й митні платежі однакові для всіх посередників. З їхньою комісією авто вийде ≈ <strong>${usd(priceFor(lot, c).totalUsd)}</strong> — дешевше за типовий розрахунок на ${usd(fair)}, а не на ${c.claimDiscountPct || 25}%.</p></section>` : ''}
       ${scoreBreakdown(c, r)}
       <section class="card">
         <h2>Реєстри та умови <span class="muted small">(тестові дані)</span></h2>
@@ -271,7 +275,9 @@
       { label: 'Судові справи', value: (c) => c.courtCases, dir: 'min', cell: (c) => (c.courtCases ? String(c.courtCases) : 'немає') },
       { label: 'Передоплата', value: () => null, bad: (c) => c.prepayment === 'card-100', cell: (c) => esc(c.prepaymentText) },
       { label: 'Комісія', value: (c) => c.commissionUsd, dir: 'min', cell: (c) => usd(c.commissionUsd) },
-      { label: 'Під ключ ≈', value: (c) => total.get(c.id), dir: 'min', cell: (c) => `<strong>${usd(total.get(c.id))}</strong>` },
+      { label: 'Обіцяють під ключ', hint: 'з реклами', value: () => null,
+        cell: (c) => (promisedFor(lot, c) ? `<span class="cmp-bad">від ${usd(promisedFor(lot, c))}</span>` : '<span class="muted">—</span>') },
+      { label: 'Під ключ ≈', hint: 'за розрахунком', value: (c) => total.get(c.id), dir: 'min', cell: (c) => `<strong>${usd(total.get(c.id))}</strong>` },
       { label: 'Різниця з найдешевшим', value: () => null,
         cell: (c) => (total.get(c.id) === cheapest ? '<span class="muted">найдешевший</span>' : `+${usd(total.get(c.id) - cheapest)}`) },
       { label: '★ Відгуки', hint: 'не впливають на рейтинг', value: () => null, cell: (c) => `${c.reviews.stars.toFixed(1)} <span class="muted small">(${c.reviews.count})</span>`, soft: true },
