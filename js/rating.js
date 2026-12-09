@@ -48,14 +48,15 @@
       flags.push(`${c.reviews.count} відгуків за ${c.reviews.burstDays} днів: схоже на накрутку`);
     }
 
-    const score = Math.min(cap, parts.reduce((sum, p) => sum + p.points, 0));
+    const rawScore = parts.reduce((sum, p) => sum + p.points, 0);
+    const score = Math.min(cap, rawScore);
     let status;
     if (score < 40) status = { key: 'risk', label: 'Високий ризик', icon: '✕' };
     else if (c.confirmedDeals < 10) status = { key: 'limited', label: 'Мало даних', icon: '?' };
     else if (score < 70) status = { key: 'caution', label: 'Є зауваження', icon: '!' };
     else status = { key: 'good', label: 'Надійний', icon: '✓' };
 
-    return { score, parts, flags, status, ageText: ageText(c.ageMonths) };
+    return { score, rawScore, cap, parts, flags, status, ageText: ageText(c.ageMonths) };
   }
 
   const Rating = { trustScore };

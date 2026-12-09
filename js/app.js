@@ -30,6 +30,9 @@
   const ratings = new Map(COMPANIES.map((c) => [c.id, Rating.trustScore(c)]));
   const isRisky = (id) => ratings.get(id)?.status.key === 'risk';
   const priceFor = (lot, company) => Calc.fullPrice(lot, company ? { commissionUsd: company.commissionUsd } : {});
+  // Обіцяна ціна «під ключ»: типовий розрахунок мінус обіцяна знижка, округлено вниз до $100 — так її подають у рекламі.
+  const promisedFor = (lot, c) => (c.claimDiscountPct
+    ? Math.floor((priceFor(lot).totalUsd * (1 - c.claimDiscountPct / 100)) / 100) * 100 : null);
   const logOnce = (type, detail) => {
     const key = `${type}:${detail}`;
     if (!ui.seen.has(key)) Testing.log(type, detail);
@@ -51,6 +54,16 @@
           <button class="btn primary">Порахувати</button>
         </form>
         <p class="error" id="search-error" role="alert"></p>
+      </section>
+      <section class="card check-company">
+        <h2>Перевірити посередника</h2>
+        <p class="muted small">Уже маєте компанію на прикметі? Введіть назву або код і подивіться її рейтинг за фактами. Ціну показуємо на прикладі першого тестового лота.</p>
+        <form class="search" data-form="company-search">
+          <label class="sr" for="company-q">Назва або код компанії</label>
+          <input id="company-q" name="company" data-company-search placeholder="Назва або код, наприклад ДЕМО-003" autocomplete="off">
+          <button class="btn">Знайти</button>
+        </form>
+        <div id="company-results" class="found" aria-live="polite"></div>
       </section>
       <h2>Тестові лоти</h2>
       <div class="lots">
@@ -74,9 +87,9 @@
     }));
     return `
       <section class="card price">
-        <p class="muted small">Повна ціна «під ключ»</p>
+        <p class="label">Повна ціна «під ключ»</p>
         <p class="total">${usd(price.totalUsd)} <span class="total-uah">≈ ${uah(price.totalUsd)}</span></p>
-        <p>Найімовірніше. Діапазон: <strong>${usd(near100(range.min))} – ${usd(near100(range.max))}</strong> (залежить від ремонту та доставки).</p>
+        <p class="range">Найімовірніше. Діапазон: <strong>${usd(near100(range.min))} – ${usd(near100(range.max))}</strong> (залежить від ремонту та доставки).</p>
         <p class="gap">Ціна лота ${usd(price.lotUsd)}. Ще <strong>${usd(price.hiddenUsd)}</strong> (+${price.hiddenPct}%) на аукціоні не видно.</p>
         <div class="bar" role="group" aria-label="З чого складається повна ціна">
           ${sums.map((g) => `<span class="seg s${g.slot}" style="flex-grow:${g.usd}" tabindex="0" data-tip="${g.label}: ${usd(g.usd)} (${Math.round((g.usd / price.totalUsd) * 100)}%)" aria-label="${g.label}: ${usd(g.usd)}"></span>`).join('')}
@@ -114,14 +127,15 @@
           </div>
           <div class="score" aria-label="Рейтинг довіри ${r.score} зі 100"><strong>${r.score}</strong><span class="muted small">/100</span></div>
         </div>
-        <p class="facts">
-          <span><strong>${c.confirmedDeals}</strong> угод підтверджено за VIN</span>
-          <span>${c.medianOverrunPct == null ? 'точність ціни невідома' : `факт дорожчий за обіцяне на <strong>${c.medianOverrunPct}%</strong>`}</span>
-          <span>відкритих скарг: <strong>${c.complaints.open}</strong></span>
-          <span>працює ${r.ageText}</span>
-        </p>
+        <ul class="facts">
+          ${fact(dealsTone(c), `<strong>${c.confirmedDeals}</strong> угод підтверджено за VIN`)}
+          ${fact(overrunTone(c), c.medianOverrunPct == null ? 'точність ціни невідома' : `факт дорожчий за обіцяне на <strong>${c.medianOverrunPct}%</strong>`)}
+          ${fact(complaintsTone(c), `відкритих скарг: <strong>${c.complaints.open}</strong>`)}
+          ${fact(ageTone(c), `працює ${r.ageText}`)}
+        </ul>
         ${r.flags.length ? `<p class="flag">⚠ ${esc(r.flags[0])}</p>` : ''}
         <p class="small">Комісія ${usd(c.commissionUsd)} · під ключ з ними ≈ <strong>${usd(priceFor(lot, c).totalUsd)}</strong> · <span class="muted">★ ${c.reviews.stars.toFixed(1)} (${c.reviews.count} відгуків)</span></p>
+        ${promisedFor(lot, c) ? `<p class="small promise">Обіцяють: під ключ від <strong>${usd(promisedFor(lot, c))}</strong> (−${c.claimDiscountPct}%). За розрахунком з їхньою комісією — ≈ ${usd(priceFor(lot, c).totalUsd)}.</p>` : ''}
         <div class="actions">
           <a class="btn" href="#/lot/${lot.id}/c/${c.id}">Усі факти</a>
           <button class="btn primary" data-action="request" data-company="${c.id}" data-lot="${lot.id}">Залишити заявку</button>
@@ -138,6 +152,7 @@
       <section>
         <h2>Кому довірити пригін</h2>
         <p class="muted">Рейтинг будується на фактах. Відгуки й оплата на нього не впливають: місце у списку не купити.</p>
+        <p><a class="btn primary" href="#/lot/${lot.id}/compare">Порівняти всіх поруч</a></p>
         <div class="sorts" role="group" aria-label="Сортування">
           ${Object.entries(SORTS).map(([k, s]) => `<button class="chip" data-action="sort" data-sort="${k}" aria-pressed="${ui.sort === k}">${s.label}</button>`).join('')}
         </div>
@@ -148,24 +163,26 @@
   function companyView(lot, c) {
     const r = ratings.get(c.id);
     const fair = priceFor(lot).totalUsd - priceFor(lot, c).totalUsd;
+    const best = [...COMPANIES].sort((a, b) => ratings.get(b.id).score - ratings.get(a.id).score)[0];
+    const savings = priceFor(lot, best).totalUsd - priceFor(lot, c).totalUsd;
+    const tradeoff = isRisky(c.id) && best.id !== c.id && savings > 0 ? `
+      <section class="card tradeoff">
+        <h2>Економія проти ризику</h2>
+        <div class="tradeoff-grid">
+          <div><span class="t-label">Заощадите</span><strong>${usd(savings)}</strong><span class="muted small">проти «${esc(best.name)}», рейтинг ${ratings.get(best.id).score}/100</span></div>
+          <div class="t-risk"><span class="t-label">Ризикуєте</span><strong>усією передоплатою</strong><span class="muted small">${esc(c.prepaymentText)}</span></div>
+        </div>
+      </section>` : '';
     return `
       <a class="back" href="#/lot/${lot.id}">← Усі посередники</a>
       <div class="company-head">
         <div><h1>${esc(c.name)}</h1>${pill(r.status)} ${c.badge ? '<span class="badge">Пройшов перевірку</span>' : ''}</div>
         <div class="score big"><strong>${r.score}</strong><span class="muted">/100</span></div>
       </div>
+      ${tradeoff}
       ${r.flags.length ? `<section class="card alert"><h2>Ознаки ризику</h2><ul>${r.flags.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></section>` : ''}
-      ${c.claim ? `<section class="card"><h2>Обіцянка проти розрахунку</h2><p>«${esc(c.claim)}»</p><p>Аукціон, доставка й митні платежі однакові для всіх посередників. З їхньою комісією авто дешевше лише на <strong>${usd(fair)}</strong> від типового розрахунку — це не 25%.</p></section>` : ''}
-      <section class="card">
-        <h2>Чому такий рейтинг</h2>
-        ${r.parts.map((p) => `
-          <div class="part">
-            <span>${p.label}<span class="muted small">${esc(p.fact)}</span></span>
-            <span class="meter" aria-hidden="true"><span style="width:${(p.points / p.max) * 100}%"></span></span>
-            <span class="num">${p.points} з ${p.max}</span>
-          </div>`).join('')}
-        <p class="muted small">Відгуки (★ ${c.reviews.stars.toFixed(1)}, ${c.reviews.count}) не враховуються: їх легко накрутити. Платний знак перевірки балів не додає.</p>
-      </section>
+      ${c.claim ? `<section class="card"><h2>Обіцянка проти розрахунку</h2><p>«${esc(c.claim)}»${promisedFor(lot, c) ? ` — тобто під ключ від <strong>${usd(promisedFor(lot, c))}</strong>.` : ''}</p><p>Аукціон, доставка й митні платежі однакові для всіх посередників. З їхньою комісією авто вийде ≈ <strong>${usd(priceFor(lot, c).totalUsd)}</strong> — дешевше за типовий розрахунок на ${usd(fair)}, а не на ${c.claimDiscountPct || 25}%.</p></section>` : ''}
+      ${scoreBreakdown(c, r)}
       <section class="card">
         <h2>Реєстри та умови <span class="muted small">(тестові дані)</span></h2>
         <dl>
@@ -191,6 +208,114 @@
         <a class="btn" href="#/lot/${lot.id}">Назад</a>
         <button class="btn primary" data-action="request" data-company="${c.id}" data-lot="${lot.id}">Залишити заявку · під ключ ≈ ${usd(priceFor(lot, c).totalUsd)}</button>
       </div>`;
+  }
+
+  /* ---------- Розклад рейтингу на бали ---------- */
+
+  function capReason(c, r) {
+    if (c.prepayment === 'card-100' && r.cap === 20) return 'просить 100% передоплати на картку фізособи';
+    return 'зареєстрована менше пів року тому й не має жодної підтвердженої угоди';
+  }
+
+  function scoreBreakdown(c, r) {
+    const capped = r.cap < 100;
+    const binds = r.rawScore > r.cap;
+    const segs = r.parts.map((p, i) => ({ ...p, slot: i + 1 })).filter((p) => p.points > 0);
+    return `
+      <section class="card breakdown">
+        <h2>Чому такий рейтинг: ${r.score} зі 100</h2>
+        <div class="bd-bar" role="img" aria-label="Рейтинг ${r.score} зі 100: ${r.parts.map((p) => `${p.label} ${p.points}`).join(', ')}">
+          ${segs.map((p) => `<span class="bd-seg s${p.slot}" style="width:${p.points}%" tabindex="0" data-tip="${esc(p.label)}: +${p.points} з ${p.max}"></span>`).join('')}
+          ${capped ? `<span class="bd-cap" style="left:${r.cap}%" aria-hidden="true"><span class="bd-cap-label">стеля ${r.cap}</span></span>` : ''}
+        </div>
+        <p class="bd-scale muted small"><span>0</span><span>100 балів</span></p>
+        <ul class="bd-list">
+          ${r.parts.map((p, i) => `
+            <li>
+              <span class="key s${i + 1}" aria-hidden="true"></span>
+              <span class="bd-text">${p.label}<span class="muted small">${esc(p.fact)}</span></span>
+              <span class="num bd-pts"><strong>+${p.points}</strong> з ${p.max}</span>
+            </li>`).join('')}
+          <li class="bd-rest">
+            <span class="key rest" aria-hidden="true"></span>
+            <span class="bd-text">Не зароблено<span class="muted small">порожня частина шкали</span></span>
+            <span class="num bd-pts">${100 - r.rawScore}</span>
+          </li>
+        </ul>
+        ${capped ? (binds
+          ? `<p class="bd-capnote"><strong>Сума фактів — ${r.rawScore}, але стеля ${r.cap}:</strong> ${capReason(c, r)}. Тому рейтинг ${r.score}.</p>`
+          : `<p class="bd-capnote"><strong>Діє стеля ${r.cap}:</strong> ${capReason(c, r)}. Сума фактів лише ${r.rawScore}, тож стеля тут не знадобилась, але вище ${r.cap} рейтинг не піднявся б, навіть якби фактів було більше.</p>`) : ''}
+        <p class="muted small">Відгуки (★ ${c.reviews.stars.toFixed(1)}, ${c.reviews.count}) дають 0 балів: їх легко накрутити. Платний знак перевірки балів теж не додає.</p>
+      </section>`;
+  }
+
+  /* ---------- Порівняння поруч ---------- */
+
+  function compareView(lot) {
+    const list = [...COMPANIES].sort((a, b) => ratings.get(b.id).score - ratings.get(a.id).score);
+    const total = new Map(list.map((c) => [c.id, priceFor(lot, c).totalUsd]));
+    const cheapest = Math.min(...total.values());
+    // Найкраще значення шукаємо лише серед компаній без ознак ризику: «найдешевший» шахрай не ідеал.
+    const pool = list.filter((c) => !isRisky(c.id));
+    const bestOf = (value, dir) => {
+      const vals = pool.map(value).filter((v) => v != null);
+      if (vals.length < 2 || new Set(vals).size === 1) return () => false;
+      const target = dir === 'min' ? Math.min(...vals) : Math.max(...vals);
+      return (c) => !isRisky(c.id) && value(c) === target;
+    };
+    const rows = [
+      { label: 'Рейтинг і статус', value: (c) => ratings.get(c.id).score, dir: 'max',
+        cell: (c) => `<strong class="cmp-score">${ratings.get(c.id).score}</strong><span class="muted small">/100</span><br>${pill(ratings.get(c.id).status)}` },
+      { label: 'Угоди за VIN', value: (c) => c.confirmedDeals, dir: 'max', cell: (c) => String(c.confirmedDeals) },
+      { label: 'Точність ціни', hint: 'медіана перевищення', value: (c) => c.medianOverrunPct, dir: 'min',
+        cell: (c) => (c.medianOverrunPct == null ? 'немає даних' : `+${c.medianOverrunPct}%`) },
+      { label: 'Скільки працює', value: (c) => c.ageMonths, dir: 'max', cell: (c) => ratings.get(c.id).ageText },
+      { label: 'Скарги', hint: 'відкриті / вирішені', value: (c) => c.complaints.open, dir: 'min',
+        cell: (c) => `${c.complaints.open} / ${c.complaints.resolved}` },
+      { label: 'Судові справи', value: (c) => c.courtCases, dir: 'min', cell: (c) => (c.courtCases ? String(c.courtCases) : 'немає') },
+      { label: 'Передоплата', value: () => null, bad: (c) => c.prepayment === 'card-100', cell: (c) => esc(c.prepaymentText) },
+      { label: 'Комісія', value: (c) => c.commissionUsd, dir: 'min', cell: (c) => usd(c.commissionUsd) },
+      { label: 'Обіцяють під ключ', hint: 'з реклами', value: () => null,
+        cell: (c) => (promisedFor(lot, c) ? `<span class="cmp-bad">від ${usd(promisedFor(lot, c))}</span>` : '<span class="muted">—</span>') },
+      { label: 'Під ключ ≈', hint: 'за розрахунком', value: (c) => total.get(c.id), dir: 'min', cell: (c) => `<strong>${usd(total.get(c.id))}</strong>` },
+      { label: 'Різниця з найдешевшим', value: () => null,
+        cell: (c) => (total.get(c.id) === cheapest ? '<span class="muted">найдешевший</span>' : `+${usd(total.get(c.id) - cheapest)}`) },
+      { label: '★ Відгуки', hint: 'не впливають на рейтинг', value: () => null, cell: (c) => `${c.reviews.stars.toFixed(1)} <span class="muted small">(${c.reviews.count})</span>`, soft: true },
+    ];
+    const cls = (c, extra = '') => ['cmp-cell', isRisky(c.id) ? 'cmp-risk' : '', extra].filter(Boolean).join(' ');
+    return `
+      <a class="back" href="#/lot/${lot.id}">← Усі посередники</a>
+      <h1>Порівняння посередників</h1>
+      <p class="muted">${esc(lot.title)}, ${lot.year}. Компанії за рейтингом довіри, від найвищого. Ціна під ключ — для цього лота з комісією кожної компанії.</p>
+      <div class="cmp-scroll" role="region" aria-label="Таблиця порівняння посередників" tabindex="0">
+        <table class="cmp">
+          <thead>
+            <tr>
+              <th class="cmp-row" scope="col"><span class="sr">Показник</span></th>
+              ${list.map((c) => `<th scope="col" class="${cls(c, 'cmp-head')}">${esc(c.name)}<span class="muted small">${esc(c.city)}</span>${isRisky(c.id) ? '<span class="cmp-warn">⚠ Високий ризик</span>' : ''}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map((row) => {
+              const isBest = row.dir ? bestOf(row.value, row.dir) : () => false;
+              return `<tr>
+              <th scope="row" class="cmp-row">${row.label}${row.hint ? `<span class="muted small">${row.hint}</span>` : ''}</th>
+              ${list.map((c) => `<td class="${cls(c, [isBest(c) ? 'cmp-best' : '', row.bad && row.bad(c) ? 'cmp-bad' : '', row.soft ? 'cmp-soft' : ''].filter(Boolean).join(' '))}">${row.cell(c)}</td>`).join('')}
+            </tr>`;
+            }).join('')}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th class="cmp-row" scope="row"><span class="sr">Дії</span></th>
+              ${list.map((c) => `<td class="${cls(c, 'cmp-actions')}">
+                <a class="btn small" href="#/lot/${lot.id}/c/${c.id}">Усі факти</a>
+                <button class="btn small primary" data-action="request" data-company="${c.id}" data-lot="${lot.id}">Залишити заявку</button>
+              </td>`).join('')}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p class="muted small">Позначка ✓ — найкраще значення серед компаній без ознак високого ризику. Відгуки лише для довідки: рейтинг на них не спирається.</p>`;
   }
 
   function requestDialog(lot, c) {
@@ -329,6 +454,32 @@
       </section>`;
   }
 
+  /* ---------- Пошук посередника на головній ---------- */
+
+  // Для ціни потрібен лот, тому профіль відкривається в контексті першого тестового лота.
+  function companyResults(query) {
+    if (!Search.normalize(query)) return '';
+    const found = Search.findCompanies(query, COMPANIES);
+    if (!found.length) return '<p class="muted">Нічого не знайдено. Спробуйте частину назви або код на кшталт ДЕМО-001.</p>';
+    return `<ul class="found-list">${found.map((c) => {
+      const r = ratings.get(c.id);
+      return `
+        <li class="found-item ${r.status.key}">
+          <div class="found-main">
+            <strong>${esc(c.name)}</strong> <span class="muted small">${esc(c.city)} · ${esc(c.code)}</span><br>
+            ${pill(r.status)}
+          </div>
+          <div class="found-score"><strong>${r.score}</strong><span class="muted small">/100</span></div>
+          <a class="btn small" href="#/lot/${LOTS[0].id}/c/${c.id}">Усі факти</a>
+        </li>`;
+    }).join('')}</ul>`;
+  }
+
+  function renderCompanyResults(query) {
+    const box = document.getElementById('company-results');
+    if (box) box.innerHTML = companyResults(query);
+  }
+
   /* ---------- Маршрути ---------- */
 
   function route() {
@@ -346,6 +497,10 @@
       logOnce('company_open', company.id);
       return companyView(lot, company);
     }
+    if (path[0] === 'lot' && lot && path[2] === 'compare') {
+      logOnce('compare_open', lot.id);
+      return compareView(lot);
+    }
     if (path[0] === 'lot' && lot) {
       logOnce('lot_open', lot.id);
       return lotView(lot);
@@ -354,7 +509,45 @@
     return home();
   }
 
+  /* ---------- Допоміжне для вигляду: тон фактів і кроки ---------- */
+
+  const TONES = { good: ['✓', 'добре'], bad: ['✕', 'погано'], mid: ['!', 'із застереженням'] };
+  const fact = (tone, html) => `<li class="fact ${tone}"><span class="fact-icon" aria-hidden="true">${TONES[tone][0]}</span><span class="sr">${TONES[tone][1]}: </span><span>${html}</span></li>`;
+  const dealsTone = (c) => (c.confirmedDeals === 0 ? 'bad' : c.confirmedDeals < 10 ? 'mid' : 'good');
+  const overrunTone = (c) => (c.medianOverrunPct == null ? 'mid' : c.medianOverrunPct <= 8 ? 'good' : c.medianOverrunPct <= 15 ? 'mid' : 'bad');
+  const complaintsTone = (c) => (c.complaints.open === 0 ? 'good' : c.complaints.open === 1 ? 'mid' : 'bad');
+  const ageTone = (c) => (c.ageMonths < 6 ? 'bad' : c.ageMonths < 24 ? 'mid' : 'good');
+
+  const stepsEl = document.getElementById('steps');
+  const STEP_LABELS = ['Лот', 'Повна ціна', 'Посередник', 'Заявка'];
+
+  function renderSteps() {
+    if (!stepsEl) return;
+    const path = location.hash.replace(/^#\/?/, '').split('/');
+    const lot = lotById(path[1]);
+    const session = testMode && Testing.current();
+    const hidden = path[0] === 'results'
+      || (testMode && (!session || session.choice !== undefined || path[0] === 'thanks'));
+    let current = 1;
+    if (path[0] === 'lot' && lot) current = path[2] === 'c' || path[2] === 'compare' ? 3 : 2;
+    else if (path[0] === 'sent' && lot && companyById(path[2])) current = 4;
+    const hrefs = {
+      1: '#/',
+      2: lot ? `#/lot/${lot.id}` : '',
+      3: current === 4 ? `#/lot/${lot.id}/c/${path[2]}` : '',
+    };
+    stepsEl.hidden = hidden;
+    stepsEl.innerHTML = hidden ? '' : `<ol class="steps" aria-label="Кроки">${STEP_LABELS.map((label, i) => {
+      const n = i + 1;
+      const state = n < current ? 'done' : n === current ? 'now' : 'todo';
+      const href = state === 'done' ? hrefs[n] : '';
+      const inner = `<span class="step-n" aria-hidden="true">${state === 'done' ? '✓' : n}</span><span class="step-t">${label}</span>`;
+      return `<li class="step ${state}"${state === 'now' ? ' aria-current="step"' : ''}>${href ? `<a href="${href}">${inner}</a>` : inner}</li>`;
+    }).join('')}</ol>`;
+  }
+
   function renderChrome() {
+    renderSteps();
     const session = testMode && Testing.current();
     taskbar.innerHTML = session && session.choice === undefined ? `
       <div class="wrap taskbar">
@@ -439,7 +632,9 @@
     if (!kind) return;
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form));
-    if (kind === 'search') {
+    if (kind === 'company-search') {
+      renderCompanyResults(data.company);
+    } else if (kind === 'search') {
       const q = data.q.trim().toLowerCase();
       const lot = LOTS.find((l) => q === l.vin.toLowerCase() || q === l.link.toLowerCase());
       if (lot) go(`#/lot/${lot.id}`);
@@ -483,6 +678,9 @@
     tip.style.left = `${x}px`;
     tip.style.top = `${box.top + window.scrollY - 8}px`;
   };
+  document.addEventListener('input', (event) => {
+    if (event.target.matches?.('[data-company-search]')) renderCompanyResults(event.target.value);
+  });
   document.addEventListener('pointerover', showTip);
   document.addEventListener('focusin', showTip);
   window.addEventListener('hashchange', () => render());
