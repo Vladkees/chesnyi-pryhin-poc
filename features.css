@@ -1,0 +1,73 @@
+/* Стилі нових екранів: розклад рейтингу, порівняння поруч, пошук посередника.
+   Лише змінні та спільні класи з styles.css, щоб успадковувати оформлення. */
+
+/* ---------- Розклад рейтингу ---------- */
+.bd-bar {
+  position: relative; display: flex; height: 30px; margin-block: 14px 4px;
+  border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, var(--line) 5px 6px);
+}
+.bd-seg { flex: none; min-width: 2px; height: 100%; border-right: 2px solid var(--surface); cursor: default; }
+.bd-cap {
+  position: absolute; top: 0; bottom: 0; right: 0; pointer-events: none;
+  border-left: 3px solid var(--critical);
+  background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--surface) 72%, transparent) 4px 8px);
+}
+.bd-cap-label {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  font-size: .75rem; font-weight: 700; color: var(--critical);
+  background: var(--surface); border: 1px solid var(--critical); border-radius: 99px; padding: 0 8px;
+}
+.bd-scale { display: flex; justify-content: space-between; margin: 0 0 8px; }
+.bd-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.bd-list li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding-block: 7px; border-bottom: 1px solid var(--line); }
+.bd-text { min-width: 0; }
+.bd-text .muted { display: block; }
+.bd-pts { font-size: 1rem; }
+.bd-rest .bd-text, .bd-rest .bd-pts { color: var(--muted); }
+.key.rest { background: repeating-linear-gradient(135deg, transparent 0 3px, var(--muted) 3px 4px); border: 1px solid var(--line); }
+.bd-capnote { border-left: 4px solid var(--critical); padding: 6px 0 6px 12px; margin-block: 12px; }
+
+/* ---------- Порівняння поруч ---------- */
+.cmp-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); margin-block: 12px; -webkit-overflow-scrolling: touch; }
+.cmp { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 760px; font-size: .9rem; }
+.cmp th, .cmp td { padding: 10px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); vertical-align: top; text-align: left; background: var(--surface); }
+.cmp th:last-child, .cmp td:last-child { border-right: 0; }
+.cmp tfoot td, .cmp tfoot th { border-bottom: 0; }
+.cmp .cmp-row { position: sticky; left: 0; z-index: 1; min-width: 96px; max-width: 104px; font-weight: 600; background: var(--surface); box-shadow: 1px 0 0 var(--line); }
+.cmp .cmp-row .muted { display: block; font-weight: 400; }
+.cmp .cmp-cell { min-width: 128px; }
+.cmp tfoot .btn { width: 100%; text-align: center; }
+.cmp-head { font-weight: 700; vertical-align: bottom; }
+.cmp-head .muted { display: block; font-weight: 400; }
+.cmp-warn { display: block; margin-top: 4px; color: var(--critical); font-weight: 700; font-size: .8rem; }
+.cmp-cell.cmp-risk { background: color-mix(in srgb, var(--critical) 9%, var(--surface)); }
+.cmp-head.cmp-risk { border-top: 4px solid var(--critical); }
+.cmp-score { font-size: 1.5rem; }
+.cmp-best { font-weight: 700; background: color-mix(in srgb, var(--good) 14%, var(--surface)); }
+.cmp-best::before { content: "✓ "; color: var(--ink); }
+.cmp-bad { color: var(--critical); font-weight: 600; }
+.cmp-soft { color: var(--muted); }
+.cmp tfoot .btn { display: flex; margin-bottom: 6px; }
+.cmp tfoot .btn:last-child { margin-bottom: 0; }
+.cmp-scroll:focus-visible { outline: 3px solid var(--s1); outline-offset: 2px; }
+@media (max-width: 520px) {
+  .cmp { font-size: .85rem; }
+  .cmp .cmp-row { min-width: 84px; max-width: 88px; padding-inline: 8px; }
+  .cmp .cmp-cell { min-width: 132px; }
+}
+
+/* ---------- Пошук посередника ---------- */
+.check-company { margin-top: 4px; }
+.found { margin-top: 8px; }
+.found-list { list-style: none; margin: 0; padding: 0; }
+.found-item { display: flex; align-items: center; gap: 12px; padding-block: 10px; border-top: 1px solid var(--line); }
+.found-item.risk { border-left: 4px solid var(--critical); padding-left: 10px; }
+.found-main { flex: 1 1 auto; min-width: 0; }
+.found-score { white-space: nowrap; }
+.found-score strong { font-size: 1.5rem; }
+@media (max-width: 520px) {
+  .found-item { flex-wrap: wrap; }
+  .found-main { flex-basis: 100%; }
+  .found-score { margin-right: auto; }
+}
